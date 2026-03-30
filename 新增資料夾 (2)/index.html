@@ -1,0 +1,198 @@
+
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>動物 QR Code 挑戰賽</title>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; background-color: #f0f8ff; padding: 20px; }
+        #game-container { max-width: 600px; margin: 0 auto; background: white; padding: 20px; border-radius: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+        .animal-img { width: 200px; height: 200px; object-fit: cover; border-radius: 10px; margin: 20px 0; border: 5px solid #eee; }
+        #reader { width: 100%; max-width: 400px; margin: 20px auto; border: 2px solid #333; }
+        .info { font-size: 1.2rem; margin-bottom: 10px; }
+        .score { color: #2ecc71; font-weight: bold; }
+        .hidden { display: none; }
+        #message { font-weight: bold; height: 24px; margin: 10px 0; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <h1>動物辨識大挑戰</h1>
+    
+    <div id="setup-screen">
+        <p>準備好開始 10 題隨機挑戰了嗎？</p>
+        <button onclick="startGame()" style="padding: 10px 20px; font-size: 1rem; cursor: pointer;">開始遊戲</button>
+    </div>
+
+    <div id="play-screen" class="hidden">
+        <div class="info">第 <span id="current-round">1</span> / 10 題</div>
+        <div id="message"></div>
+        
+        <img id="question-img" src="" alt="題目圖片" class="animal-img">
+        <p>請掃描對應動物的 QR Code</p>
+        
+        <div id="reader"></div>
+        <div class="info">目前分數：<span id="score" class="score">0</span></div>
+    </div>
+
+    <div id="result-screen" class="hidden">
+        <h2>遊戲結束！</h2>
+        <p style="font-size: 1.5rem;">最終得分：<span id="final-score">0</span> / 10</p>
+        <button onclick="location.reload()" style="padding: 10px 20px; cursor: pointer;">再玩一次</button>
+    </div>
+</div>
+
+<script>
+    const animals = [
+        { id: "1", name: "狗" },
+        { id: "2", name: "貓" },
+        { id: "3", name: "牛" },
+        { id: "4", name: "羊" }
+    ];
+
+    let questions = [];
+    let currentIndex = 0;
+    let score = 0;
+    let html5QrCode;
+    let audioCtx = null;
+
+    // 在第一次點擊時解鎖音訊（QR 掃描回呼不算「使用者手勢」，瀏覽器可能阻擋 play）
+    function unlockAudioPlayback() {
+        const silent = new Audio(
+            "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQQAAAAAAA=="
+        );
+        silent.volume = 0.01;
+        silent.play().catch(function () {});
+        try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            if (ctx.state === "suspended") {
+                ctx.resume();
+            }
+            audioCtx = ctx;
+        } catch (e) {}
+    }
+
+    // 初始化遊戲題目
+    function startGame() {
+        unlockAudioPlayback();
+        questions = [];
+        for (let i = 0; i < 10; i++) {
+            const randomAnimal = animals[Math.floor(Math.random() * animals.length)];
+            questions.push(randomAnimal);
+        }
+        
+        document.getElementById('setup-screen').classList.add('hidden');
+        document.getElementById('play-screen').classList.remove('hidden');
+        showQuestion();
+        initScanner();
+    }
+
+    // 顯示題目
+    function showQuestion() {
+        const currentAnimal = questions[currentIndex];
+        document.getElementById('current-round').innerText = currentIndex + 1;
+        document.getElementById('question-img').src = `assets/images/${currentAnimal.id}.png`;
+        document.getElementById('message').innerText = "";
+        document.getElementById('message').style.color = "black";
+    }
+
+    // 初始化掃描器
+    function initScanner() {
+        html5QrCode = new Html5Qrcode("reader");
+        const config = { fps: 10, qrbox: { width: 250, height: 250 } };
+
+        const onScan = (decodedText) => {
+            checkAnswer(decodedText);
+        };
+        const onErr = () => {};
+
+        html5QrCode.start({ facingMode: "environment" }, config, onScan, onErr)
+            .catch(function (err) {
+                document.getElementById("message").innerText =
+                    "無法開啟相機，請確認已允許權限，或使用 HTTPS / localhost 開啟此頁面。";
+                document.getElementById("message").style.color = "red";
+                console.error(err);
+            });
+    }
+
+    // 檢查答案
+    function checkAnswer(decodedText) {
+        const correctAnswer = questions[currentIndex].id;
+        
+        // 避免重複掃描觸發
+        if (document.getElementById('message').innerText === "太棒了！") return;
+
+        if (decodedText === correctAnswer) {
+            score++;
+            document.getElementById('score').innerText = score;
+            document.getElementById('message').innerText = "太棒了！";
+            document.getElementById('message').style.color = "green";
+            
+            playCorrectSound(correctAnswer);
+
+            // 延遲一秒進入下一題
+            setTimeout(() => {
+                nextQuestion();
+            }, 1500);
+        } else {
+            document.getElementById('message').innerText = "辨識中...請掃描正確的編碼";
+            document.getElementById('message').style.color = "red";
+        }
+    }
+
+    // 下一題或結束
+    function nextQuestion() {
+        currentIndex++;
+        if (currentIndex < 10) {
+            showQuestion();
+        } else {
+            endGame();
+        }
+    }
+
+    function getAudioContext() {
+        if (!audioCtx) {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        return audioCtx;
+    }
+
+    /** 答對時播放：優先 mp3，失敗則用 Web Audio 嗶聲（不需外部檔案） */
+    function playCorrectSound(correctAnswer) {
+        const path = `assets/audio/${correctAnswer}.mp3`;
+        const audio = new Audio(path);
+        audio.play().catch(function () {
+            try {
+                const ctx = getAudioContext();
+                if (ctx.state === "suspended") {
+                    ctx.resume();
+                }
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.frequency.value = 880;
+                osc.type = "sine";
+                gain.gain.setValueAtTime(0.15, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.2);
+                osc.start(ctx.currentTime);
+                osc.stop(ctx.currentTime + 0.2);
+            } catch (e) {
+                console.warn("無法播放音效：", e);
+            }
+        });
+    }
+
+    function endGame() {
+        if (html5QrCode) {
+            html5QrCode.stop().catch(function () {});
+        }
+        document.getElementById('play-screen').classList.add('hidden');
+        document.getElementById('result-screen').classList.remove('hidden');
+        document.getElementById('final-score').innerText = score;
+    }
+</script>
+</body>
+</html>
